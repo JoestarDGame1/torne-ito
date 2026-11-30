@@ -464,6 +464,12 @@ function App() {
         : null;
 
     if (!target) {
+      const tabNow = routeRef.current.tab;
+      if (tabNow === "Eventos" || tabNow === "Administración") {
+        const h = await fetchHistory();
+        if (seq !== seqRef.current) return;
+        if (h) setHistory(h);
+      }
       shownIdRef.current = null;
       setPlayers([]);
       setMatches([]);
@@ -2310,7 +2316,7 @@ function App() {
                                 <button className="secondary-btn" onClick={() => void copyLink("/pantalla")}>
                                   ENLACE DE PANTALLA
                                 </button>
-                                <button className="secondary-btn" onClick={() => go("Pantalla")}>
+                                <button className="secondary-btn" onClick={() => go("Pantalla", tournament?.id ?? null)}>
                                   ABRIR MODO PANTALLA
                                 </button>
                               </div>
