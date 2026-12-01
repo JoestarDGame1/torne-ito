@@ -644,3 +644,33 @@ a.sponsor-item:hover { transform: translateY(-3px); }
 .event-card em { color: var(--yellow); font-style: normal; font-family: var(--display); font-size: 20px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
 .event-state { justify-self: start; background: #000; padding: 4px 10px; font-family: var(--display); font-size: 15px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--yellow); }
 .event-card.g0 .event-state { color: #fff; background: var(--red); }
+
+/* ---------- Cuenta y solicitudes ---------- */
+.id-card { display: grid; justify-items: center; gap: 6px; text-align: center; margin-bottom: 20px; padding: 26px 16px; background: repeating-conic-gradient(var(--red) 0 9deg, var(--red-dark) 9deg 18deg); border: 4px solid #000; outline: 4px solid var(--yellow); box-shadow: 8px 8px 0 #000; }
+.id-kicker { background: #000; color: var(--yellow); padding: 4px 14px; font-family: var(--display); font-size: 18px; font-weight: 800; letter-spacing: 3px; }
+.id-code { font-family: var(--display); font-style: italic; font-weight: 900; font-size: clamp(44px, 13vw, 84px); line-height: 1; letter-spacing: 3px; color: #fff; text-shadow: 4px 4px 0 #000; }
+.id-card b { font-family: var(--display); font-size: 30px; font-weight: 800; text-transform: uppercase; text-shadow: 2px 2px 0 #000; }
+.id-card small { color: #fff; font-size: 14px; text-shadow: 1px 1px 0 #000; overflow-wrap: anywhere; }
+.id-card em { margin-top: 6px; font-style: normal; font-size: 14px; font-weight: 600; background: #000; padding: 4px 10px; }
+
+.panel select { background: #0a0a0d; color: #fff; border: 2px solid #34343e; padding: 12px; font-size: 15px; min-height: 48px; }
+.panel select:focus { border-color: var(--yellow); outline: none; }
+
+.prereg-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
+.prereg-row.confirmed { border-left: 5px solid var(--yellow); padding-left: 10px; }
+.prereg-row.rejected, .prereg-row.cancelled { opacity: .55; }
+.prereg-info { display: grid; gap: 2px; min-width: 180px; flex: 1; }
+.prereg-code { font-family: var(--display); font-size: 20px; font-weight: 800; letter-spacing: 2px; color: var(--yellow); }
+.prereg-info strong { font-family: var(--display); font-size: 26px; font-weight: 800; text-transform: uppercase; overflow-wrap: anywhere; }
+.prereg-info small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.prereg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.prereg-actions input[type="text"] { width: 90px; text-align: center; }
+.prereg-actions .primary-btn, .prereg-actions .secondary-btn { min-height: 46px; padding: 8px 18px; font-size: 16px; }
+
+@media (max-width: 620px) {
+  .prereg-actions { width: 100%; }
+  .prereg-actions select, .prereg-actions input[type="text"] { flex: 1; min-width: 0; width: auto; }
+  .prereg-actions .primary-btn, .prereg-actions .secondary-btn { flex: 1 1 100%; }
+}
+
+.role-badge { background: #fff; color: #000; padding: 3px 14px; font-family: var(--display); font-size: 18px; font-weight: 800; letter-spacing: 3px; }

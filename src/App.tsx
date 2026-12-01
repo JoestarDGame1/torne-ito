@@ -11,12 +11,14 @@ type Tab =
   | "Partidas"
   | "Jugadores"
   | "Reglas"
+  | "Cuenta"
   | "Eventos"
   | "Administración";
 type Route = Tab | "Pantalla";
 type AdminSection =
   | "Torneos"
   | "Inscripciones"
+  | "Solicitudes"
   | "Competencia"
   | "Patrocinadores"
   | "Compartir"
@@ -40,6 +42,7 @@ type Tournament = {
   bracket_generated_at: string | null;
   is_active: boolean;
   owner_id: string | null;
+  entry_fee: number;
 };
 
 type Match = {
@@ -72,12 +75,37 @@ type StaffMember = {
 
 type Parsed = { tab: Route; tid: string | null };
 
+
+type Profile = { full_name: string; gamer_tag: string; code: string };
+
+type ReservationStatus = "pending" | "confirmed" | "cancelled" | "rejected";
+
+type Reservation = {
+  id: string;
+  tournament_id: string;
+  status: ReservationStatus;
+  amount_paid: number | null;
+};
+
+type PreReg = {
+  id: string;
+  code: string;
+  full_name: string;
+  gamer_tag: string;
+  email: string;
+  status: ReservationStatus;
+  payment_method: "cash" | "transfer" | "free" | null;
+  amount_paid: number | null;
+  created_at: string;
+};
+
 const SLUGS: Record<Route, string> = {
   Inicio: "",
   Bracket: "bracket",
   Partidas: "partidas",
   Jugadores: "jugadores",
   Reglas: "reglas",
+  Cuenta: "cuenta",
   Eventos: "Eventos",
   Pantalla: "pantalla",
   Administración: "admin",
@@ -89,6 +117,7 @@ const ICONS: Record<Route, string> = {
   Partidas: "⚔",
   Jugadores: "♙",
   Reglas: "≡",
+  Cuenta: "☺",
   Eventos: "↺",
   Pantalla: "▣",
   Administración: "⚙",
@@ -101,6 +130,7 @@ const NAVIGATION: Route[] = [
   "Partidas",
   "Jugadores",
   "Reglas",
+  "Cuenta",
   "Pantalla",
   "Administración",
 ];
@@ -117,7 +147,7 @@ function parseHash(hash: string): Parsed {
   const key = (parts[0] ?? "").toLowerCase();
   const found = (Object.keys(SLUGS) as Route[]).find((r) => SLUGS[r] !== "" && SLUGS[r] === key);
   let tab: Route = found ?? (tid ? "Inicio" : "Eventos");
-  if (!tid && tab !== "Eventos" && tab !== "Reglas" && tab !== "Administración") {
+  if (!tid && tab !== "Eventos" && tab !== "Reglas" && tab !== "Cuenta" && tab !== "Administración") {
     tab = "Eventos";
   }
   return { tab, tid };
@@ -140,6 +170,9 @@ function formatDate(value: string | null | undefined) {
     year: "numeric",
   });
 }
+
+const money = (n: number) =>
+  `$${n.toLocaleString("es-MX", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 function statusLabel(t: Tournament, champ: string | null | undefined) {
   if (champ) return "Terminado";
@@ -204,6 +237,29 @@ function App() {
   const [search, setSearch] = useState("");
   const [rulesMissing, setRulesMissing] = useState(false);
 
+  
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [myReservations, setMyReservations] = useState<Reservation[]>([]);
+  const [accountMode, setAccountMode] = useState<"login" | "signup">("signup");
+  const [accEmail, setAccEmail] = useState("");
+  const [accPassword, setAccPassword] = useState("");
+  const [accName, setAccName] = useState("");
+  const [accTag, setAccTag] = useState("");
+  const [accBusy, setAccBusy] = useState(false);
+  const [accMessage, setAccMessage] = useState("");
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profName, setProfName] = useState("");
+  const [profTag, setProfTag] = useState("");
+
+  const [preregs, setPreregs] = useState<PreReg[]>([]);
+  const [preSearch, setPreSearch] = useState("");
+  const [payInputs, setPayInputs] = useState<Record<string, { method: string; amount: string }>>({});
+  const [preBusyId, setPreBusyId] = useState<string | null>(null);
+  const [preMessage, setPreMessage] = useState("");
+  const [feeInput, setFeeInput] = useState("");
+  const [feeBusy, setFeeBusy] = useState(false);
+
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [musicOn, setMusicOn] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -221,6 +277,9 @@ function App() {
   const isOwner = staffRole === "owner";
   const isStaff = staffRole !== null;
   const myId = session?.user.id ?? null;
+
+  const uidRef = useRef<string | null>(null);
+  uidRef.current = myId;
 
   const tournament: Tournament | null = route.tid
     ? (allTournaments.find((t) => t.id === route.tid) ?? null)
@@ -440,7 +499,7 @@ function App() {
 
     const { data, error } = await supabase
       .from("tournaments")
-      .select("id, name, date, location, registration_open, bracket_generated_at, is_active, owner_id")
+      .select("id, name, date, location, registration_open, bracket_generated_at, is_active, owner_id, entry_fee")
       .order("created_at", { ascending: false });
 
     if (seq !== seqRef.current) return;
@@ -513,7 +572,10 @@ function App() {
 
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState === "visible") void loadAll();
+      if (document.visibilityState === "visible") {
+        void loadAll();
+        void loadMine();
+      }
     };
     const timer = window.setInterval(refresh, isStaff ? 5000 : 10000);
     document.addEventListener("visibilitychange", refresh);
@@ -583,6 +645,354 @@ function App() {
     events.forEach((name) => window.addEventListener(name, startOnInteraction));
     return cleanup;
   }, []);
+  
+    /* ---------- Cuenta del jugador ---------- */
+
+  async function loadMine() {
+    const uid = uidRef.current;
+    if (!uid) {
+      setProfile(null);
+      setMyReservations([]);
+      setProfileLoaded(true);
+      return;
+    }
+
+    const { data: p, error: pe } = await supabase
+      .from("profiles")
+      .select("full_name, gamer_tag, code")
+      .eq("user_id", uid)
+      .maybeSingle();
+
+    if (pe) {
+      console.error("Error cargando perfil:", pe.message);
+    } else if (p) {
+      setProfile(p as Profile);
+    } else {
+      const { error: ensureError } = await supabase.rpc("ensure_profile");
+      if (!ensureError) {
+        const { data: again } = await supabase
+          .from("profiles")
+          .select("full_name, gamer_tag, code")
+          .eq("user_id", uid)
+          .maybeSingle();
+        setProfile((again as Profile | null) ?? null);
+      } else {
+        setProfile(null);
+      }
+    }
+    setProfileLoaded(true);
+
+    const { data: r, error: re } = await supabase
+      .from("pre_registrations")
+      .select("id, tournament_id, status, amount_paid")
+      .eq("user_id", uid);
+
+    if (re) console.error("Error cargando reservas:", re.message);
+    else setMyReservations((r ?? []) as Reservation[]);
+  }
+
+  useEffect(() => {
+    void loadMine();
+  }, [myId]);
+
+  useEffect(() => {
+    if (tournament) setFeeInput(String(tournament.entry_fee ?? 0));
+  }, [tournament?.id]);
+
+  async function loadPreregs(tid: string) {
+    const { data, error } = await supabase.rpc("list_preregistrations", { p_tournament_id: tid });
+    if (error) {
+      console.error("Error cargando solicitudes:", error.message);
+      setPreMessage(`No se pudieron cargar las solicitudes: ${error.message}`);
+      return;
+    }
+    setPreregs(
+      ((data ?? []) as any[]).map((row) => ({
+        ...row,
+        amount_paid: row.amount_paid === null ? null : Number(row.amount_paid),
+      })) as PreReg[],
+    );
+  }
+
+  useEffect(() => {
+    if (tab !== "Administración" || adminSection !== "Solicitudes" || !canManage || !tournament) {
+      return;
+    }
+    const id = tournament.id;
+    void loadPreregs(id);
+    const timer = window.setInterval(() => void loadPreregs(id), 6000);
+    return () => window.clearInterval(timer);
+  }, [tab, adminSection, tournament?.id, canManage]);
+
+  async function submitAccount() {
+    setAccMessage("");
+
+    const email = accEmail.trim();
+    if (!email || !accPassword) {
+      setAccMessage("Escribe tu correo y contraseña.");
+      return;
+    }
+
+    if (accountMode === "login") {
+      setAccBusy(true);
+      const { error } = await supabase.auth.signInWithPassword({ email, password: accPassword });
+      setAccBusy(false);
+      if (error) {
+        setAccMessage("No se pudo iniciar sesión. Revisa tu correo y contraseña.");
+        return;
+      }
+      setAccPassword("");
+      return;
+    }
+
+    const name = accName.trim();
+    const tag = accTag.trim();
+    if (!name || !tag) {
+      setAccMessage("Escribe tu nombre y tu Gamer Tag.");
+      return;
+    }
+    if (tag.length > 30) {
+      setAccMessage("El Gamer Tag no puede pasar de 30 caracteres.");
+      return;
+    }
+    if (accPassword.length < 8) {
+      setAccMessage("La contraseña debe tener al menos 8 caracteres.");
+      return;
+    }
+
+    setAccBusy(true);
+    const { data, error } = await supabase.auth.signUp({ email, password: accPassword });
+
+    if (error) {
+      setAccBusy(false);
+      console.error("Error creando cuenta:", error.message);
+      setAccMessage(
+        /registered|already/i.test(error.message)
+          ? "Ese correo ya tiene cuenta. Usa la pestaña Entrar."
+          : /not allowed|disabled/i.test(error.message)
+            ? "El registro de cuentas está cerrado por ahora."
+            : `No se pudo crear la cuenta: ${error.message}`,
+      );
+      return;
+    }
+
+    if (!data.session) {
+      setAccBusy(false);
+      setAccMessage("Te enviamos un correo para confirmar tu cuenta. Confírmalo y luego entra.");
+      return;
+    }
+
+    const { error: profileError } = await supabase.rpc("create_profile", {
+      p_name: name,
+      p_gamer_tag: tag,
+    });
+
+    setAccBusy(false);
+    setAccPassword("");
+
+    if (profileError) {
+      console.error("Error creando perfil:", profileError.message);
+      setAccMessage(`Tu cuenta se creó, pero falta tu perfil: ${profileError.message}`);
+    }
+
+    await loadMine();
+  }
+
+  async function saveProfile() {
+    setAccMessage("");
+
+    const name = accName.trim();
+    const tag = accTag.trim();
+    if (!name || !tag) {
+      setAccMessage("Escribe tu nombre y tu Gamer Tag.");
+      return;
+    }
+
+    setAccBusy(true);
+    const { error } = await supabase.rpc("create_profile", { p_name: name, p_gamer_tag: tag });
+    setAccBusy(false);
+
+    if (error) {
+      console.error("Error guardando perfil:", error.message);
+      setAccMessage(error.message);
+      return;
+    }
+
+    await loadMine();
+  }
+
+    async function updateMyProfile() {
+    setAccMessage("");
+
+    const name = profName.trim();
+    const tag = profTag.trim();
+    if (!name || !tag) {
+      setAccMessage("Escribe tu nombre y tu Gamer Tag.");
+      return;
+    }
+    if (tag.length > 30) {
+      setAccMessage("El Gamer Tag no puede pasar de 30 caracteres.");
+      return;
+    }
+
+    setAccBusy(true);
+    const { error } = await supabase.rpc("update_profile", {
+      p_name: name,
+      p_gamer_tag: tag,
+    });
+    setAccBusy(false);
+
+    if (error) {
+      console.error("Error actualizando perfil:", error.message);
+      setAccMessage(error.message);
+      return;
+    }
+
+    setEditingProfile(false);
+    setAccMessage("Datos actualizados.");
+    await loadMine();
+  }
+
+  async function reserveSpot(t: Tournament) {
+    const fee = Number(t.entry_fee ?? 0);
+    const confirmed = window.confirm(
+      `¿Reservar lugar en "${t.name}"?\n\n${
+        fee > 0
+          ? `La cuota es de ${money(fee)}. La pagas el día del evento, cuando el staff valide tu código.`
+          : "Este torneo no tiene costo."
+      }`,
+    );
+    if (!confirmed) return;
+
+    setAccBusy(true);
+    setAccMessage("");
+    const { error } = await supabase.rpc("reserve_spot", { p_tournament_id: t.id });
+    setAccBusy(false);
+
+    if (error) {
+      console.error("Error reservando:", error.message);
+      setAccMessage(error.message);
+      return;
+    }
+
+    setAccMessage(`Lugar reservado en ${t.name}. Paga y valida tu código el día del evento.`);
+    await loadMine();
+  }
+
+  async function cancelReservation(t: Tournament) {
+    const confirmed = window.confirm(`¿Cancelar tu reserva en "${t.name}"?`);
+    if (!confirmed) return;
+
+    setAccBusy(true);
+    setAccMessage("");
+    const { error } = await supabase.rpc("cancel_reservation", { p_tournament_id: t.id });
+    setAccBusy(false);
+
+    if (error) {
+      console.error("Error cancelando:", error.message);
+      setAccMessage(error.message);
+      return;
+    }
+
+    setAccMessage("Reserva cancelada.");
+    await loadMine();
+  }
+
+  /* ---------- Solicitudes (equipo) ---------- */
+
+  async function confirmPrereg(p: PreReg) {
+    if (!tournament) return;
+
+    const input = payInputs[p.id] ?? { method: "cash", amount: String(tournament.entry_fee ?? 0) };
+    const amount = input.method === "free" ? 0 : Number(input.amount.replace(",", "."));
+
+    if (!Number.isFinite(amount) || amount < 0 || amount > 99999) {
+      setPreMessage("Escribe un monto válido.");
+      return;
+    }
+
+    const methodLabel =
+      input.method === "cash" ? "efectivo" : input.method === "transfer" ? "transferencia" : "sin costo";
+
+    const confirmed = window.confirm(
+      `Validar a ${p.gamer_tag} (${p.code})\n${p.full_name}\n\nCobro: ${money(amount)} en ${methodLabel}.\n\nSe dará de alta en el torneo. ¿Continuar?`,
+    );
+    if (!confirmed) return;
+
+    setPreBusyId(p.id);
+    setPreMessage("");
+
+    const { error } = await supabase.rpc("confirm_preregistration", {
+      p_pre_id: p.id,
+      p_method: input.method,
+      p_amount: amount,
+    });
+
+    setPreBusyId(null);
+
+    if (error) {
+      console.error("Error confirmando:", error.message);
+      setPreMessage(`No se pudo confirmar: ${error.message}`);
+      await loadPreregs(tournament.id);
+      return;
+    }
+
+    setPreMessage(`${p.gamer_tag} quedó dado de alta.`);
+    await loadPreregs(tournament.id);
+    await loadAll();
+  }
+
+  async function rejectPrereg(p: PreReg) {
+    if (!tournament) return;
+
+    const confirmed = window.confirm(`¿Rechazar la solicitud de ${p.gamer_tag} (${p.code})?`);
+    if (!confirmed) return;
+
+    setPreBusyId(p.id);
+    setPreMessage("");
+
+    const { error } = await supabase.rpc("reject_preregistration", { p_pre_id: p.id });
+
+    setPreBusyId(null);
+
+    if (error) {
+      console.error("Error rechazando:", error.message);
+      setPreMessage(`No se pudo rechazar: ${error.message}`);
+      return;
+    }
+
+    setPreMessage("Solicitud rechazada.");
+    await loadPreregs(tournament.id);
+  }
+
+  async function saveFee() {
+    if (!tournament) return;
+
+    const fee = Number(feeInput.replace(",", "."));
+    if (!Number.isFinite(fee) || fee < 0 || fee > 99999) {
+      setPreMessage("Escribe una cuota válida (0 si es gratis).");
+      return;
+    }
+
+    setFeeBusy(true);
+    setPreMessage("");
+
+    const { error } = await supabase.rpc("set_entry_fee", {
+      p_tournament_id: tournament.id,
+      p_fee: fee,
+    });
+
+    setFeeBusy(false);
+
+    if (error) {
+      console.error("Error guardando cuota:", error.message);
+      setPreMessage(`No se pudo guardar la cuota: ${error.message}`);
+      return;
+    }
+
+    setPreMessage("Cuota guardada.");
+    await loadAll();
+  }
 
   async function toggleMusic() {
     const audio = audioRef.current;
@@ -1306,6 +1716,7 @@ function App() {
   const adminSections: AdminSection[] = [
     "Torneos",
     "Inscripciones",
+    "Solicitudes",
     "Competencia",
     "Patrocinadores",
     "Compartir",
@@ -1314,7 +1725,31 @@ function App() {
 
     const navItems: Route[] = route.tid
     ? NAVIGATION
-    : NAVIGATION.filter((i) => i === "Eventos" || i === "Reglas" || i === "Administración");
+    : NAVIGATION.filter((i) => i === "Eventos" || i === "Reglas" || i === "Cuenta" || i === "Administración");
+
+  const listForAccount = allTournaments.filter(
+    (t) =>
+      (t.registration_open && !t.bracket_generated_at) ||
+      myReservations.some((r) => r.tournament_id === t.id),
+  );
+
+  const preTerm = preSearch.trim().toLowerCase();
+  const preFiltered = preregs.filter(
+    (p) =>
+      !preTerm ||
+      p.code.toLowerCase().includes(preTerm) ||
+      p.full_name.toLowerCase().includes(preTerm) ||
+      p.gamer_tag.toLowerCase().includes(preTerm) ||
+      p.email.toLowerCase().includes(preTerm),
+  );
+  const sumBy = (method: string) =>
+    preregs
+      .filter((p) => p.status === "confirmed" && p.payment_method === method)
+      .reduce((total, p) => total + (p.amount_paid ?? 0), 0);
+  const cashTotal = sumBy("cash");
+  const transferTotal = sumBy("transfer");
+  const pendingCount = preregs.filter((p) => p.status === "pending").length;
+  const confirmedCount = preregs.filter((p) => p.status === "confirmed").length;
 
   const eventGroup = (t: Tournament) => {
     if (history[t.id]) return 3;
@@ -1651,12 +2086,312 @@ function App() {
                 </Page>
               )}
 
+                            {tab === "Cuenta" && (
+                <Page title="Mi cuenta" subtitle="TU CÓDIGO Y TUS RESERVAS">
+                  {authLoading ? (
+                    <div className="panel">
+                      <p>Verificando sesión...</p>
+                    </div>
+                  ) : !session ? (
+                    <section className="panel" style={{ maxWidth: "520px" }}>
+                      <div className="admin-tabs" role="tablist">
+                        <button
+                          className={accountMode === "signup" ? "admin-tab active" : "admin-tab"}
+                          onClick={() => {
+                            setAccountMode("signup");
+                            setAccMessage("");
+                          }}
+                        >
+                          Crear cuenta
+                        </button>
+                        <button
+                          className={accountMode === "login" ? "admin-tab active" : "admin-tab"}
+                          onClick={() => {
+                            setAccountMode("login");
+                            setAccMessage("");
+                          }}
+                        >
+                          Entrar
+                        </button>
+                      </div>
+                      <p>
+                        {accountMode === "signup"
+                          ? "Crea tu cuenta una sola vez. Recibirás tu ID de jugador y podrás reservar lugar en cualquier torneo."
+                          : "Entra con tu correo y contraseña."}
+                      </p>
+
+                      <label className="field-label" htmlFor="acc-email">
+                        Correo electrónico
+                      </label>
+                      <input
+                        id="acc-email"
+                        type="email"
+                        autoComplete="email"
+                        value={accEmail}
+                        onChange={(e) => setAccEmail(e.target.value)}
+                        placeholder="tu-correo@ejemplo.com"
+                        maxLength={120}
+                      />
+
+                      <label className="field-label" htmlFor="acc-password">
+                        Contraseña
+                      </label>
+                      <input
+                        id="acc-password"
+                        type="password"
+                        autoComplete={accountMode === "signup" ? "new-password" : "current-password"}
+                        value={accPassword}
+                        onChange={(e) => setAccPassword(e.target.value)}
+                        placeholder={accountMode === "signup" ? "Mínimo 8 caracteres" : "Tu contraseña"}
+                        onKeyDown={(e) =>
+                          e.key === "Enter" && accountMode === "login" && void submitAccount()
+                        }
+                      />
+
+                      {accountMode === "signup" && (
+                        <>
+                          <label className="field-label" htmlFor="acc-name">
+                            Nombre
+                          </label>
+                          <input
+                            id="acc-name"
+                            type="text"
+                            value={accName}
+                            onChange={(e) => setAccName(e.target.value)}
+                            placeholder="Tu nombre"
+                            maxLength={80}
+                          />
+
+                          <label className="field-label" htmlFor="acc-tag">
+                            Gamer Tag
+                          </label>
+                          <input
+                            id="acc-tag"
+                            type="text"
+                            value={accTag}
+                            onChange={(e) => setAccTag(e.target.value)}
+                            placeholder="Cómo te llamarán en el torneo"
+                            maxLength={30}
+                            onKeyDown={(e) => e.key === "Enter" && void submitAccount()}
+                          />
+                        </>
+                      )}
+
+                      {accMessage && <p role="status">{accMessage}</p>}
+
+                      <button
+                        className="primary-btn full-btn"
+                        onClick={() => void submitAccount()}
+                        disabled={accBusy}
+                      >
+                        {accBusy
+                          ? "UN MOMENTO..."
+                          : accountMode === "signup"
+                            ? "CREAR MI CUENTA"
+                            : "ENTRAR"}
+                      </button>
+                    </section>
+                  ) : !profileLoaded ? (
+                    <div className="panel">
+                      <p>Cargando tu perfil...</p>
+                    </div>
+                  ) : !profile ? (
+                    <section className="panel" style={{ maxWidth: "520px" }}>
+                      <span className="section-kicker">COMPLETA TU PERFIL</span>
+                      <h3>Falta un paso</h3>
+                      <p>Escribe tu nombre y tu Gamer Tag para recibir tu ID de jugador.</p>
+
+                      <label className="field-label" htmlFor="prof-name">
+                        Nombre
+                      </label>
+                      <input
+                        id="prof-name"
+                        type="text"
+                        value={accName}
+                        onChange={(e) => setAccName(e.target.value)}
+                        maxLength={80}
+                      />
+
+                      <label className="field-label" htmlFor="prof-tag">
+                        Gamer Tag
+                      </label>
+                      <input
+                        id="prof-tag"
+                        type="text"
+                        value={accTag}
+                        onChange={(e) => setAccTag(e.target.value)}
+                        maxLength={30}
+                        onKeyDown={(e) => e.key === "Enter" && void saveProfile()}
+                      />
+
+                      {accMessage && <p role="status">{accMessage}</p>}
+
+                      <button
+                        className="primary-btn full-btn"
+                        onClick={() => void saveProfile()}
+                        disabled={accBusy}
+                      >
+                        {accBusy ? "GUARDANDO..." : "GUARDAR PERFIL"}
+                      </button>
+                      <button className="secondary-btn full-btn" onClick={() => void signOut()}>
+                        CERRAR SESIÓN
+                      </button>
+                    </section>
+                  ) : (
+                    <>
+                      <section className="id-card">
+                        <span className="id-kicker">TU ID DE JUGADOR</span>
+                        {staffRole && (
+                          <span className="role-badge">
+                            {staffRole === "owner" ? "DUEÑO" : "GERENTE"}
+                          </span>
+                        )}
+                        <strong className="id-code">{profile.code}</strong>
+                        <b>{profile.gamer_tag}</b>
+                        <small>
+                          {profile.full_name} · {session.user.email}
+                        </small>
+                        <em>Muestra este código al llegar para validar tu pago.</em>
+                      </section>
+
+                      <div className="hero-actions">
+                        {staffRole && (
+                          <button className="primary-btn" onClick={() => go("Administración", null)}>
+                            ENTRAR AL PANEL DE ADMINISTRACIÓN
+                          </button>
+                        )}
+                        <button
+                          className="secondary-btn"
+                          onClick={() => {
+                            setProfName(profile.full_name);
+                            setProfTag(profile.gamer_tag);
+                            setEditingProfile((v) => !v);
+                            setAccMessage("");
+                          }}
+                        >
+                          {editingProfile ? "CANCELAR EDICIÓN" : "EDITAR MIS DATOS"}
+                        </button>
+                      </div>
+
+                      {editingProfile && (
+                        <section className="panel" style={{ maxWidth: "520px" }}>
+                          <span className="section-kicker">EDITAR</span>
+                          <h3>Mis datos</h3>
+                          <p>Tu ID {profile.code} no cambia nunca.</p>
+
+                          <label className="field-label" htmlFor="edit-prof-name">
+                            Nombre
+                          </label>
+                          <input
+                            id="edit-prof-name"
+                            type="text"
+                            value={profName}
+                            onChange={(e) => setProfName(e.target.value)}
+                            maxLength={80}
+                          />
+
+                          <label className="field-label" htmlFor="edit-prof-tag">
+                            Gamer Tag
+                          </label>
+                          <input
+                            id="edit-prof-tag"
+                            type="text"
+                            value={profTag}
+                            onChange={(e) => setProfTag(e.target.value)}
+                            maxLength={30}
+                            onKeyDown={(e) => e.key === "Enter" && void updateMyProfile()}
+                          />
+
+                          <button
+                            className="primary-btn full-btn"
+                            onClick={() => void updateMyProfile()}
+                            disabled={accBusy}
+                          >
+                            {accBusy ? "GUARDANDO..." : "GUARDAR CAMBIOS"}
+                          </button>
+                        </section>
+                      )}
+
+                      {accMessage && <p role="status">{accMessage}</p>}
+
+                      <section className="panel">
+                        <span className="section-kicker">TORNEOS</span>
+                        <h3>Reserva tu lugar</h3>
+                        {listForAccount.length === 0 && (
+                          <p className="empty">No hay torneos con inscripciones abiertas por ahora.</p>
+                        )}
+                        {listForAccount.map((t) => {
+                          const mine = myReservations.find((r) => r.tournament_id === t.id);
+                          const open = t.registration_open && !t.bracket_generated_at;
+                          const fee = Number(t.entry_fee ?? 0);
+                          return (
+                            <div className="tournament-row" key={t.id}>
+                              <div>
+                                <strong>{t.name}</strong>
+                                <small>
+                                  {formatDate(t.date)} · {t.location || "Sin sede"} ·{" "}
+                                  {fee > 0 ? `Cuota ${money(fee)}` : "Sin costo"}
+                                </small>
+                              </div>
+                              {mine?.status === "pending" && (
+                                <span className="badge-status">PENDIENTE: PAGA Y VALIDA</span>
+                              )}
+                              {mine?.status === "confirmed" && (
+                                <span className="badge-active">✓ INSCRITO</span>
+                              )}
+                              {mine?.status === "rejected" && (
+                                <span className="badge-status">NO ACEPTADA: ACÉRCATE AL STAFF</span>
+                              )}
+                              {mine?.status === "cancelled" && !open && (
+                                <span className="badge-status">CANCELADA</span>
+                              )}
+                              {(!mine || mine.status === "cancelled") && open && (
+                                <button
+                                  className="primary-btn"
+                                  disabled={accBusy}
+                                  onClick={() => void reserveSpot(t)}
+                                >
+                                  RESERVAR LUGAR
+                                </button>
+                              )}
+                              {mine?.status === "pending" && (
+                                <button
+                                  className="secondary-btn"
+                                  disabled={accBusy}
+                                  onClick={() => void cancelReservation(t)}
+                                >
+                                  CANCELAR
+                                </button>
+                              )}
+                              {mine?.status === "confirmed" && (
+                                <button className="secondary-btn" onClick={() => go("Inicio", t.id)}>
+                                  VER TORNEO
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </section>
+
+                      <button className="secondary-btn" onClick={() => void signOut()}>
+                        CERRAR SESIÓN
+                      </button>
+                    </>
+                  )}
+                </Page>
+              )}
+
               {tab === "Eventos" && (
                 <>
                   <section className="hero-banner">
                     <img src="/hero.png" alt="TORNE-ITO" />
                   </section>
                   <Page title="Eventos" subtitle="ELIGE UN TORNEO PARA SEGUIRLO EN VIVO">
+                    <div className="hero-actions">
+                      <button className="primary-btn" onClick={() => go("Cuenta", null)}>
+                        CREAR CUENTA Y RESERVAR LUGAR
+                      </button>
+                    </div>
                     {!loaded && <p className="empty">Cargando torneos...</p>}
                     {loaded && allTournaments.length === 0 && (
                       <p className="empty">Todavía no hay torneos.</p>
@@ -1701,7 +2436,7 @@ function App() {
                     <section className="panel" style={{ maxWidth: "480px" }}>
                       <span className="section-kicker">ACCESO RESTRINGIDO</span>
                       <h3>Iniciar sesión</h3>
-                      <p>Ingresa con tu cuenta de dueño o gerente.</p>
+                      <p>Entra con el mismo correo y contraseña de tu cuenta de jugador.</p>
 
                       <label className="field-label" htmlFor="admin-email">
                         Correo electrónico
@@ -2054,6 +2789,166 @@ function App() {
                           </div>
                         ))}
 
+                                            {/* ---------------- SOLICITUDES ---------------- */}
+                      {adminSection === "Solicitudes" &&
+                        (!canManage || !tournament ? (
+                          pickNotice
+                        ) : (
+                          <div className="admin-grid">
+                            <section className="panel">
+                              <span className="section-kicker">CUOTA</span>
+                              <h3>Cuota de inscripción</h3>
+                              <label className="field-label" htmlFor="fee-input">
+                                Monto en pesos (0 si es gratis)
+                              </label>
+                              <input
+                                id="fee-input"
+                                type="text"
+                                inputMode="decimal"
+                                value={feeInput}
+                                onChange={(e) => setFeeInput(e.target.value)}
+                                maxLength={8}
+                                disabled={feeBusy}
+                              />
+                              <button
+                                className="primary-btn full-btn"
+                                onClick={() => void saveFee()}
+                                disabled={feeBusy}
+                              >
+                                {feeBusy ? "GUARDANDO..." : "GUARDAR CUOTA"}
+                              </button>
+                              {preMessage && <p role="status">{preMessage}</p>}
+                            </section>
+
+                            <section className="panel">
+                              <span className="section-kicker">CORTE DE CAJA</span>
+                              <h3>{money(cashTotal + transferTotal)}</h3>
+                              <div className="event-line">
+                                <span>EFECTIVO</span>
+                                <b>{money(cashTotal)}</b>
+                              </div>
+                              <div className="event-line">
+                                <span>TRANSFERENCIA</span>
+                                <b>{money(transferTotal)}</b>
+                              </div>
+                              <div className="event-line">
+                                <span>DADOS DE ALTA</span>
+                                <b>{confirmedCount}</b>
+                              </div>
+                              <div className="event-line">
+                                <span>PENDIENTES</span>
+                                <b>{pendingCount}</b>
+                              </div>
+                            </section>
+
+                            <section className="panel wide">
+                              <span className="section-kicker">SOLICITUDES</span>
+                              <h3>{pendingCount} por validar</h3>
+                              {!tournament.registration_open && (
+                                <div className="notice">
+                                  Las inscripciones están cerradas, así que ya no se pueden confirmar
+                                  solicitudes nuevas.
+                                </div>
+                              )}
+                              <input
+                                type="text"
+                                value={preSearch}
+                                onChange={(e) => setPreSearch(e.target.value)}
+                                placeholder="Buscar por código SM-, nombre, Gamer Tag o correo"
+                                maxLength={60}
+                                autoComplete="off"
+                                aria-label="Buscar solicitud"
+                              />
+                              {preFiltered.length === 0 && (
+                                <p className="empty">
+                                  {preregs.length === 0
+                                    ? "Todavía no hay solicitudes en este torneo."
+                                    : "Sin resultados."}
+                                </p>
+                              )}
+                              {preFiltered.map((p) => {
+                                const input = payInputs[p.id] ?? {
+                                  method: "cash",
+                                  amount: String(tournament.entry_fee ?? 0),
+                                };
+                                const busy = preBusyId === p.id;
+                                return (
+                                  <div className={`prereg-row ${p.status}`} key={p.id}>
+                                    <div className="prereg-info">
+                                      <b className="prereg-code">{p.code}</b>
+                                      <strong>{p.gamer_tag}</strong>
+                                      <small>
+                                        {p.full_name} · {p.email}
+                                      </small>
+                                    </div>
+                                    {p.status === "pending" ? (
+                                      <div className="prereg-actions">
+                                        <select
+                                          value={input.method}
+                                          disabled={busy}
+                                          aria-label="Método de pago"
+                                          onChange={(e) =>
+                                            setPayInputs((prev) => ({
+                                              ...prev,
+                                              [p.id]: { ...input, method: e.target.value },
+                                            }))
+                                          }
+                                        >
+                                          <option value="cash">Efectivo</option>
+                                          <option value="transfer">Transferencia</option>
+                                          <option value="free">Sin costo</option>
+                                        </select>
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          value={input.method === "free" ? "0" : input.amount}
+                                          disabled={busy || input.method === "free"}
+                                          aria-label="Monto cobrado"
+                                          maxLength={8}
+                                          onChange={(e) =>
+                                            setPayInputs((prev) => ({
+                                              ...prev,
+                                              [p.id]: { ...input, amount: e.target.value },
+                                            }))
+                                          }
+                                        />
+                                        <button
+                                          className="primary-btn"
+                                          disabled={busy}
+                                          onClick={() => void confirmPrereg(p)}
+                                        >
+                                          {busy ? "..." : "CONFIRMAR Y DAR DE ALTA"}
+                                        </button>
+                                        <button
+                                          className="secondary-btn"
+                                          disabled={busy}
+                                          onClick={() => void rejectPrereg(p)}
+                                        >
+                                          RECHAZAR
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="badge-status">
+                                        {p.status === "confirmed"
+                                          ? `✓ ALTA · ${
+                                              p.payment_method === "cash"
+                                                ? "EFECTIVO"
+                                                : p.payment_method === "transfer"
+                                                  ? "TRANSFERENCIA"
+                                                  : "SIN COSTO"
+                                            } ${money(p.amount_paid ?? 0)}`
+                                          : p.status === "rejected"
+                                            ? "RECHAZADA"
+                                            : "CANCELÓ"}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </section>
+                          </div>
+                        ))}
+
                       {/* ---------------- COMPETENCIA ---------------- */}
                       {adminSection === "Competencia" &&
                         (!canManage || !tournament ? (
@@ -2332,8 +3227,8 @@ function App() {
                             <span className="section-kicker">EQUIPO</span>
                             <h3>Agregar gerente</h3>
                             <p>
-                              Un gerente crea torneos y maneja solo los suyos. Primero crea su cuenta en
-                              Supabase (Authentication, Users, Add user) y luego escribe aquí su correo.
+                              Un gerente crea torneos y maneja solo los suyos. Primero crea su cuenta en 
+                              la página (menú Cuenta, Crear cuenta) y luego escribe aquí su correo.
                             </p>
 
                             <label className="field-label" htmlFor="staff-email">
