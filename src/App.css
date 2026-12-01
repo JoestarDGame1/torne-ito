@@ -674,3 +674,44 @@ a.sponsor-item:hover { transform: translateY(-3px); }
 }
 
 .role-badge { background: #fff; color: #000; padding: 3px 14px; font-family: var(--display); font-size: 18px; font-weight: 800; letter-spacing: 3px; }
+
+/* ---------- Pase de jugador con QR ---------- */
+.id-card { grid-template-columns: auto 1fr; justify-items: start; text-align: left; align-items: center; column-gap: 28px; padding: 22px 26px; }
+.id-card > *:not(.id-qrbox) { grid-column: 2; justify-self: start; }
+.id-qrbox { grid-column: 1; grid-row: 1 / span 7; display: grid; justify-items: center; gap: 8px; }
+.id-qr { display: block; width: 190px; height: 190px; background: #fff; padding: 8px; border: 4px solid #000; }
+.id-dl { background: #000; color: var(--yellow); padding: 6px 14px; font-family: var(--display); font-size: 16px; font-weight: 800; letter-spacing: 2px; text-decoration: none; }
+.id-card .id-code { font-size: clamp(38px, 8vw, 68px); }
+
+@media (max-width: 620px) {
+  .id-card { grid-template-columns: 1fr; justify-items: center; text-align: center; padding: 20px 14px; }
+  .id-card > *, .id-card > *:not(.id-qrbox) { grid-column: 1; grid-row: auto; justify-self: center; }
+  .id-qrbox { grid-row: auto; }
+  .id-qr { width: 200px; height: 200px; }
+}
+
+/* ---------- Escáner y baneos ---------- */
+.scanner { position: relative; display: grid; gap: 10px; margin: 14px 0; padding: 10px; background: #000; border: 3px solid var(--yellow); }
+.scanner video { width: 100%; max-height: 420px; object-fit: cover; background: #111; display: block; }
+.scanner-frame { position: absolute; left: 50%; top: 42%; width: 52%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 4px solid var(--yellow); box-shadow: 0 0 0 9999px #0006; pointer-events: none; }
+.scanner-msg { margin: 0; text-align: center; color: #fff; font-size: 14px; }
+
+.desk-code-row { display: flex; gap: 10px; }
+.desk-code-row input { flex: 1; min-width: 0; text-transform: uppercase; }
+.desk-code-row .secondary-btn { min-height: 48px; padding: 8px 22px; font-size: 17px; }
+
+.found-card { margin-top: 16px; padding: 16px; background: var(--panel-2); border-left: 5px solid var(--yellow); display: grid; gap: 12px; }
+.found-card.banned { border-left-color: var(--red); }
+.found-head { display: grid; gap: 2px; }
+.found-head strong { font-family: var(--display); font-size: 34px; font-weight: 900; text-transform: uppercase; line-height: 1; overflow-wrap: anywhere; }
+.found-head small { color: var(--muted); font-size: 14px; }
+.pay-box { display: grid; gap: 10px; }
+.pay-box select, .pay-box input { width: 100%; }
+.ban-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.ban-line small { color: var(--muted); }
+
+.ban-tag { display: inline-block; justify-self: start; background: var(--red); color: #fff; padding: 3px 12px; font-family: var(--display); font-size: 16px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; }
+.prereg-extra { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.mini-btn { border: 0; background: #fff; color: #000; padding: 6px 14px; min-height: 36px; font-family: var(--display); font-size: 15px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; }
+.mini-btn.danger { background: var(--red); color: #fff; }
+.mini-btn:hover:not(:disabled) { filter: brightness(1.1); }

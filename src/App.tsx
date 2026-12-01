@@ -4,6 +4,7 @@ import "./App.css";
 import { supabase } from "./lib/supabase";
 import QRCode from "qrcode";
 import Display from "./Display";
+import { StaffDesk } from "./StaffTools";
 
 type Tab =
   | "Inicio"
@@ -19,6 +20,7 @@ type AdminSection =
   | "Torneos"
   | "Inscripciones"
   | "Solicitudes"
+  | "Escaner"
   | "Competencia"
   | "Patrocinadores"
   | "Compartir"
@@ -88,7 +90,9 @@ type Reservation = {
 };
 
 type PreReg = {
-  id: string;
+  user_id: string;
+  site_banned: boolean;
+  tournament_banned: boolean;  id: string;
   code: string;
   full_name: string;
   gamer_tag: string;
@@ -259,6 +263,7 @@ function App() {
   const [preMessage, setPreMessage] = useState("");
   const [feeInput, setFeeInput] = useState("");
   const [feeBusy, setFeeBusy] = useState(false);
+  const [myQr, setMyQr] = useState("");  
 
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [musicOn, setMusicOn] = useState(false);
@@ -695,6 +700,22 @@ function App() {
     void loadMine();
   }, [myId]);
 
+  
+  useEffect(() => {
+    if (!profile?.code) {
+      setMyQr("");
+      return;
+    }
+    QRCode.toDataURL(profile.code, {
+      width: 600,
+      margin: 2,
+      errorCorrectionLevel: "M",
+      color: { dark: "#000000", light: "#ffffff" },
+    })
+      .then(setMyQr)
+      .catch((error) => console.error("Error generando tu QR:", error));
+  }, [profile?.code]);
+
   useEffect(() => {
     if (tournament) setFeeInput(String(tournament.entry_fee ?? 0));
   }, [tournament?.id]);
@@ -962,6 +983,66 @@ function App() {
     }
 
     setPreMessage("Solicitud rechazada.");
+    await loadPreregs(tournament.id);
+  }
+
+    async function restorePrereg(p: PreReg) {
+    if (!tournament) return;
+
+    const confirmed = window.confirm(
+      `¿Restaurar la solicitud de ${p.gamer_tag} (${p.code})? Volverá a la lista de pendientes.`,
+    );
+    if (!confirmed) return;
+
+    setPreBusyId(p.id);
+    setPreMessage("");
+
+    const { error } = await supabase.rpc("reopen_preregistration", { p_pre_id: p.id });
+
+    setPreBusyId(null);
+
+    if (error) {
+      console.error("Error restaurando:", error.message);
+      setPreMessage(`No se pudo restaurar: ${error.message}`);
+      return;
+    }
+
+    setPreMessage(`${p.gamer_tag} volvió a pendientes.`);
+    await loadPreregs(tournament.id);
+  }
+
+  async function banFromPrereg(p: PreReg) {
+    if (!tournament) return;
+
+    const reason = window.prompt(
+      `Baneo de ${p.gamer_tag} (${p.code}) en "${tournament.name}".\n\nEscribe el motivo (opcional, máximo 200 caracteres). Presiona Cancelar para no banear:`,
+      "",
+    );
+    if (reason === null) return;
+
+    if (reason.length > 200) {
+      setPreMessage("El motivo no puede pasar de 200 caracteres.");
+      return;
+    }
+
+    setPreBusyId(p.id);
+    setPreMessage("");
+
+    const { error } = await supabase.rpc("ban_user", {
+      p_user: p.user_id,
+      p_tournament: tournament.id,
+      p_reason: reason.trim() || null,
+    });
+
+    setPreBusyId(null);
+
+    if (error) {
+      console.error("Error baneando:", error.message);
+      setPreMessage(`No se pudo banear: ${error.message}`);
+      return;
+    }
+
+    setPreMessage(`${p.gamer_tag} fue baneado de este torneo.`);
     await loadPreregs(tournament.id);
   }
 
@@ -1717,6 +1798,7 @@ function App() {
     "Torneos",
     "Inscripciones",
     "Solicitudes",
+    "Escaner",
     "Competencia",
     "Patrocinadores",
     "Compartir",
@@ -2240,7 +2322,17 @@ function App() {
                   ) : (
                     <>
                       <section className="id-card">
+
+                        {myQr && (
+                          <div className="id-qrbox">
+                            <img className="id-qr" src={myQr} alt={`QR de ${profile.code}`} />
+                            <a className="id-dl" href={myQr} download={`${profile.code}.png`}>
+                              DESCARGAR QR
+                            </a>
+                          </div>
+                        )}
                         <span className="id-kicker">TU ID DE JUGADOR</span>
+
                         {staffRole && (
                           <span className="role-badge">
                             {staffRole === "owner" ? "DUEÑO" : "GERENTE"}
@@ -2788,8 +2880,7 @@ function App() {
                             </section>
                           </div>
                         ))}
-
-                                            {/* ---------------- SOLICITUDES ---------------- */}
+{/* ---------------- SOLICITUDES ---------------- */}
                       {adminSection === "Solicitudes" &&
                         (!canManage || !tournament ? (
                           pickNotice
@@ -2879,7 +2970,33 @@ function App() {
                                       <strong>{p.gamer_tag}</strong>
                                       <small>
                                         {p.full_name} · {p.email}
-                                      </small>
+                                      </small>                                      {(p.site_banned || p.tournament_banned) && (
+                                        <span className="ban-tag">
+                                          BANEADO {p.site_banned ? "DE LA PÁGINA" : "DEL TORNEO"}
+                                        </span>
+                                      )}
+                                      {!p.site_banned &&
+                                        !p.tournament_banned &&
+                                        (p.status === "pending" || p.status === "rejected") && (
+                                          <span className="prereg-extra">
+                                            {p.status === "rejected" && (
+                                              <button
+                                                className="mini-btn"
+                                                disabled={preBusyId === p.id}
+                                                onClick={() => void restorePrereg(p)}
+                                              >
+                                                RESTAURAR
+                                              </button>
+                                            )}
+                                            <button
+                                              className="mini-btn danger"
+                                              disabled={preBusyId === p.id}
+                                              onClick={() => void banFromPrereg(p)}
+                                            >
+                                              BANEAR
+                                            </button>
+                                          </span>
+                                        )}
                                     </div>
                                     {p.status === "pending" ? (
                                       <div className="prereg-actions">
@@ -2948,8 +3065,25 @@ function App() {
                             </section>
                           </div>
                         ))}
-
+                                            {/* ---------------- ESCÁNER ---------------- */}
+                      {adminSection === "Escaner" &&
+                        (!canManage || !tournament ? (
+                          pickNotice
+                        ) : (
+                          <div className="admin-grid">
+                            <StaffDesk
+                              tournament={tournament}
+                              isOwner={isOwner}
+                              onChanged={() => {
+                                void loadPreregs(tournament.id);
+                                void loadAll();
+                              }}
+                            />
+                          </div>
+                        ))}
+                      
                       {/* ---------------- COMPETENCIA ---------------- */}
+
                       {adminSection === "Competencia" &&
                         (!canManage || !tournament ? (
                           pickNotice
