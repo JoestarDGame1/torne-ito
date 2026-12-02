@@ -127,6 +127,18 @@ const ICONS: Record<Route, string> = {
   Administración: "⚙",
 };
 
+const LABELS: Record<Route, string> = {
+  Eventos: "Eventos",
+  Inicio: "Resumen",
+  Bracket: "Bracket",
+  Partidas: "Partidas",
+  Jugadores: "Jugadores",
+  Reglas: "Reglas",
+  Cuenta: "Mi cuenta",
+  Pantalla: "Modo TV",
+  Administración: "Panel del staff",
+};
+
 const NAVIGATION: Route[] = [
   "Eventos",
   "Inicio",
@@ -1805,9 +1817,11 @@ function App() {
     ...(isOwner ? (["Equipo"] as AdminSection[]) : []),
   ];
 
-    const navItems: Route[] = route.tid
-    ? NAVIGATION
-    : NAVIGATION.filter((i) => i === "Eventos" || i === "Reglas" || i === "Cuenta" || i === "Administración");
+    const navItems: Route[] = (
+    route.tid
+      ? NAVIGATION
+      : NAVIGATION.filter((i) => i === "Eventos" || i === "Reglas" || i === "Cuenta")
+  ).filter((i) => i !== "Administración" || isStaff);
 
   const listForAccount = allTournaments.filter(
     (t) =>
@@ -1890,7 +1904,7 @@ function App() {
                   onClick={() => go(item, item === "Eventos" ? null : undefined)}
                 >
                   <span className="nav-icon">{ICONS[item]}</span>
-                  {item}
+                  {LABELS[item]}
                   {item === "Administración" && (
                     <span className="nav-lock">{isStaff ? "●" : "◆"}</span>
                   )}
@@ -2349,7 +2363,7 @@ function App() {
                       <div className="hero-actions">
                         {staffRole && (
                           <button className="primary-btn" onClick={() => go("Administración", null)}>
-                            ENTRAR AL PANEL DE ADMINISTRACIÓN
+                            ENTRAR AL PANEL DEL STAFF
                           </button>
                         )}
                         <button
@@ -2481,7 +2495,15 @@ function App() {
                   <Page title="Eventos" subtitle="ELIGE UN TORNEO PARA SEGUIRLO EN VIVO">
                     <div className="hero-actions">
                       <button className="primary-btn" onClick={() => go("Cuenta", null)}>
-                        CREAR CUENTA Y RESERVAR LUGAR
+                        {authLoading
+                          ? "MI CUENTA"
+                          : !session
+                            ? "CREAR CUENTA O ENTRAR"
+                            : profile
+                              ? `MI PERFIL · ${profile.code}`
+                              : profileLoaded
+                                ? "COMPLETAR MI PERFIL"
+                                : "MI PERFIL"}
                       </button>
                     </div>
                     {!loaded && <p className="empty">Cargando torneos...</p>}
@@ -2519,7 +2541,7 @@ function App() {
               )}
 
               {tab === "Administración" && (
-                <Page title="Administración" subtitle="CENTRO DE CONTROL DEL TORNEO">
+                <Page title="Panel del staff" subtitle="CENTRO DE CONTROL DEL TORNEO">                
                   {authLoading ? (
                     <div className="panel">
                       <p>Verificando sesión...</p>
