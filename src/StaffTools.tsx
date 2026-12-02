@@ -145,11 +145,16 @@ export function StaffDesk({
   tournament,
   isOwner,
   onChanged,
+  incomingCode,
+  onIncomingHandled,
 }: {
   tournament: DeskTournament;
   isOwner: boolean;
   onChanged: () => void;
+  incomingCode: string | null;
+  onIncomingHandled: () => void;
 }) {
+
   const [codeInput, setCodeInput] = useState("");
   const [scanning, setScanning] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
@@ -161,6 +166,15 @@ export function StaffDesk({
   const [bans, setBans] = useState<BanRow[]>([]);
 
   const open = tournament.registration_open && !tournament.bracket_generated_at;
+
+  const topRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!incomingCode) return;
+    topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    void lookup(incomingCode);
+    onIncomingHandled();
+  }, [incomingCode]);
 
   async function loadBans() {
     const { data, error } = await supabase.rpc("list_bans", { p_tournament_id: tournament.id });
@@ -360,9 +374,9 @@ export function StaffDesk({
 
   return (
     <>
-      <section className="panel wide">
-        <span className="section-kicker">ESCÁNER</span>
-        <h3>Validar y cobrar con el QR</h3>
+      <section className="panel wide" ref={topRef}>
+        <span className="section-kicker">COBRO</span>
+        <h3>Cobrar y dar de alta</h3>
 
         {!scanning && (
           <button

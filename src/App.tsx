@@ -18,9 +18,7 @@ type Tab =
 type Route = Tab | "Pantalla";
 type AdminSection =
   | "Torneos"
-  | "Inscripciones"
-  | "Solicitudes"
-  | "Escaner"
+  | "Recepción"
   | "Competencia"
   | "Patrocinadores"
   | "Compartir"
@@ -137,6 +135,15 @@ const LABELS: Record<Route, string> = {
   Cuenta: "Mi cuenta",
   Pantalla: "Modo TV",
   Administración: "Panel del staff",
+};
+
+const ADMIN_LABELS: Record<AdminSection, string> = {
+  Torneos: "Mis torneos",
+  Recepción: "Recepción",
+  Competencia: "Bracket y resultados",
+  Patrocinadores: "Patrocinadores",
+  Compartir: "Compartir",
+  Equipo: "Equipo",
 };
 
 const NAVIGATION: Route[] = [
@@ -270,12 +277,12 @@ function App() {
 
   const [preregs, setPreregs] = useState<PreReg[]>([]);
   const [preSearch, setPreSearch] = useState("");
-  const [payInputs, setPayInputs] = useState<Record<string, { method: string; amount: string }>>({});
   const [preBusyId, setPreBusyId] = useState<string | null>(null);
   const [preMessage, setPreMessage] = useState("");
   const [feeInput, setFeeInput] = useState("");
   const [feeBusy, setFeeBusy] = useState(false);
-  const [myQr, setMyQr] = useState("");  
+  const [myQr, setMyQr] = useState("");
+  const [deskCode, setDeskCode] = useState<string | null>(null);  
 
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [musicOn, setMusicOn] = useState(false);
@@ -748,7 +755,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (tab !== "Administración" || adminSection !== "Solicitudes" || !canManage || !tournament) {
+    if (tab !== "Administración" || adminSection !== "Recepción" || !canManage || !tournament) {
       return;
     }
     const id = tournament.id;
@@ -932,49 +939,7 @@ function App() {
   }
 
   /* ---------- Solicitudes (equipo) ---------- */
-
-  async function confirmPrereg(p: PreReg) {
-    if (!tournament) return;
-
-    const input = payInputs[p.id] ?? { method: "cash", amount: String(tournament.entry_fee ?? 0) };
-    const amount = input.method === "free" ? 0 : Number(input.amount.replace(",", "."));
-
-    if (!Number.isFinite(amount) || amount < 0 || amount > 99999) {
-      setPreMessage("Escribe un monto válido.");
-      return;
-    }
-
-    const methodLabel =
-      input.method === "cash" ? "efectivo" : input.method === "transfer" ? "transferencia" : "sin costo";
-
-    const confirmed = window.confirm(
-      `Validar a ${p.gamer_tag} (${p.code})\n${p.full_name}\n\nCobro: ${money(amount)} en ${methodLabel}.\n\nSe dará de alta en el torneo. ¿Continuar?`,
-    );
-    if (!confirmed) return;
-
-    setPreBusyId(p.id);
-    setPreMessage("");
-
-    const { error } = await supabase.rpc("confirm_preregistration", {
-      p_pre_id: p.id,
-      p_method: input.method,
-      p_amount: amount,
-    });
-
-    setPreBusyId(null);
-
-    if (error) {
-      console.error("Error confirmando:", error.message);
-      setPreMessage(`No se pudo confirmar: ${error.message}`);
-      await loadPreregs(tournament.id);
-      return;
-    }
-
-    setPreMessage(`${p.gamer_tag} quedó dado de alta.`);
-    await loadPreregs(tournament.id);
-    await loadAll();
-  }
-
+  
   async function rejectPrereg(p: PreReg) {
     if (!tournament) return;
 
@@ -1806,16 +1771,14 @@ function App() {
     </section>
   );
 
-  const adminSections: AdminSection[] = [
-    "Torneos",
-    "Inscripciones",
-    "Solicitudes",
-    "Escaner",
-    "Competencia",
-    "Patrocinadores",
-    "Compartir",
-    ...(isOwner ? (["Equipo"] as AdminSection[]) : []),
-  ];
+    const adminSections: AdminSection[] = [
+      "Torneos",
+      "Recepción",
+      "Competencia",
+      "Patrocinadores",
+      "Compartir",
+      ...(isOwner ? (["Equipo"] as AdminSection[]) : []),
+    ];
 
     const navItems: Route[] = (
     route.tid
@@ -1857,7 +1820,7 @@ function App() {
   const pickNotice = (
     <div className="notice">
       {tournament
-        ? "Este torneo pertenece a otro gerente, así que solo puedes verlo. Elige uno de los tuyos en la sección Torneos."
+        ? "Este torneo pertenece a otro gerente, así que solo puedes verlo. Elige uno de los tuyos en Mis Torneos."
         : "No hay un torneo seleccionado. Crea uno o elige uno en la sección Torneos."}
     </div>
   );
@@ -2632,7 +2595,7 @@ function App() {
                             className={adminSection === section ? "admin-tab active" : "admin-tab"}
                             onClick={() => setAdminSection(section)}
                           >
-                            {section}
+                            {ADMIN_LABELS[section]}
                           </button>
                         ))}
                       </div>
@@ -2810,23 +2773,136 @@ function App() {
                         </div>
                       )}
 
-                      {/* ---------------- INSCRIPCIONES ---------------- */}
-                      {adminSection === "Inscripciones" &&
+                                            {/* ---------------- RECEPCIÓN ---------------- */}
+                      {adminSection === "Recepción" &&
                         (!canManage || !tournament ? (
                           pickNotice
                         ) : (
                           <div className="admin-grid">
+                            <StaffDesk
+                              tournament={tournament}
+                              isOwner={isOwner}
+                              incomingCode={deskCode}
+                              onIncomingHandled={() => setDeskCode(null)}
+                              onChanged={() => {
+                                void loadPreregs(tournament.id);
+                                void loadAll();
+                              }}
+                            />
+
+                            <section className="panel wide">
+                              <span className="section-kicker">RESERVAS</span>
+                              <h3>{pendingCount} por validar</h3>
+                              <p>
+                                Toca ABRIR FICHA para cobrar y dar de alta a quien ya reservó. También
+                                puedes escanear su QR arriba.
+                              </p>
+                              {preMessage && <p role="status">{preMessage}</p>}
+                              <input
+                                type="text"
+                                value={preSearch}
+                                onChange={(e) => setPreSearch(e.target.value)}
+                                placeholder="Buscar por código SM-, nombre, Gamer Tag o correo"
+                                maxLength={60}
+                                autoComplete="off"
+                                aria-label="Buscar reserva"
+                              />
+                              {preFiltered.length === 0 && (
+                                <p className="empty">
+                                  {preregs.length === 0
+                                    ? "Todavía no hay reservas en este torneo."
+                                    : "Sin resultados."}
+                                </p>
+                              )}
+                              {preFiltered.map((p) => {
+                                const busy = preBusyId === p.id;
+                                const banned = p.site_banned || p.tournament_banned;
+                                const actionable = p.status === "pending" || p.status === "rejected";
+                                return (
+                                  <div className={`prereg-row ${p.status}`} key={p.id}>
+                                    <div className="prereg-info">
+                                      <b className="prereg-code">{p.code}</b>
+                                      <strong>{p.gamer_tag}</strong>
+                                      <small>
+                                        {p.full_name} · {p.email}
+                                      </small>
+                                      {p.status === "rejected" && (
+                                        <span className="badge-status">RECHAZADA</span>
+                                      )}
+                                      {banned && (
+                                        <span className="ban-tag">
+                                          BANEADO {p.site_banned ? "DE LA PÁGINA" : "DEL TORNEO"}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {actionable ? (
+                                      <div className="prereg-actions">
+                                        <button
+                                          className="primary-btn"
+                                          disabled={busy}
+                                          onClick={() => setDeskCode(p.code)}
+                                        >
+                                          ABRIR FICHA
+                                        </button>
+                                        {!banned && p.status === "pending" && (
+                                          <button
+                                            className="secondary-btn"
+                                            disabled={busy}
+                                            onClick={() => void rejectPrereg(p)}
+                                          >
+                                            RECHAZAR
+                                          </button>
+                                        )}
+                                        {!banned && p.status === "rejected" && (
+                                          <button
+                                            className="secondary-btn"
+                                            disabled={busy}
+                                            onClick={() => void restorePrereg(p)}
+                                          >
+                                            RESTAURAR
+                                          </button>
+                                        )}
+                                        {!banned && (
+                                          <button
+                                            className="mini-btn danger"
+                                            disabled={busy}
+                                            onClick={() => void banFromPrereg(p)}
+                                          >
+                                            BANEAR
+                                          </button>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="badge-status">
+                                        {p.status === "confirmed"
+                                          ? `✓ ALTA · ${
+                                              p.payment_method === "cash"
+                                                ? "EFECTIVO"
+                                                : p.payment_method === "transfer"
+                                                  ? "TRANSFERENCIA"
+                                                  : "SIN COSTO"
+                                            } ${money(p.amount_paid ?? 0)}`
+                                          : "CANCELÓ SU RESERVA"}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </section>
+
                             <section className="panel">
                               <span className="section-kicker">INSCRIPCIONES</span>
-                              <h3>Registrar participante</h3>
-                              <p>
-                                {tournament.name} ·{" "}
+                              <h3>
                                 {tournament.bracket_generated_at
                                   ? "Bracket generado"
                                   : tournament.registration_open
-                                    ? "Registro abierto"
-                                    : "Registro cerrado"}
-                              </p>
+                                    ? "Abiertas"
+                                    : "Cerradas"}
+                              </h3>
+                              <div className="event-line">
+                                <span>INSCRITOS</span>
+                                <b>{players.length}</b>
+                              </div>
 
                               <button
                                 className={
@@ -2847,72 +2923,8 @@ function App() {
                                 <p role="status">{registrationControlMessage}</p>
                               )}
 
-                              <label className="field-label" htmlFor="player-name">
-                                Nombre
-                              </label>
-                              <input
-                                id="player-name"
-                                type="text"
-                                value={newPlayerName}
-                                onChange={(e) => setNewPlayerName(e.target.value)}
-                                placeholder="Nombre del participante"
-                                maxLength={80}
-                                disabled={!tournament.registration_open || registerBusy}
-                              />
-
-                              <label className="field-label" htmlFor="player-tag">
-                                Apodo (Gamer Tag)
-                              </label>
-                              <input
-                                id="player-tag"
-                                type="text"
-                                value={newPlayerTag}
-                                onChange={(e) => setNewPlayerTag(e.target.value)}
-                                placeholder="Ej. Jared"
-                                maxLength={30}
-                                disabled={!tournament.registration_open || registerBusy}
-                                onKeyDown={(e) => e.key === "Enter" && void registerPlayer()}
-                              />
-
-                              {registerMessage && <p role="status">{registerMessage}</p>}
-
-                              <button
-                                className="primary-btn full-btn"
-                                onClick={() => void registerPlayer()}
-                                disabled={!tournament.registration_open || registerBusy}
-                              >
-                                {registerBusy ? "REGISTRANDO..." : "REGISTRAR JUGADOR"}
-                              </button>
-                            </section>
-
-                            <section className="panel">
-                              <span className="section-kicker">INSCRITOS</span>
-                              <h3>{players.length} participantes</h3>
-                              {players.length > 0 ? (
-                                <div className="chip-list">
-                                  {players.map((player) => (
-                                    <span className="chip" key={player.id}>
-                                      {player.tag}
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : (
-                                <p className="empty">Todavía no hay participantes.</p>
-                              )}
-                            </section>
-                          </div>
-                        ))}
-{/* ---------------- SOLICITUDES ---------------- */}
-                      {adminSection === "Solicitudes" &&
-                        (!canManage || !tournament ? (
-                          pickNotice
-                        ) : (
-                          <div className="admin-grid">
-                            <section className="panel">
-                              <span className="section-kicker">CUOTA</span>
-                              <h3>Cuota de inscripción</h3>
                               <label className="field-label" htmlFor="fee-input">
-                                Monto en pesos (0 si es gratis)
+                                Cuota de inscripción en pesos (0 si es gratis)
                               </label>
                               <input
                                 id="fee-input"
@@ -2924,7 +2936,7 @@ function App() {
                                 disabled={feeBusy}
                               />
                               <button
-                                className="primary-btn full-btn"
+                                className="secondary-btn full-btn"
                                 onClick={() => void saveFee()}
                                 disabled={feeBusy}
                               >
@@ -2955,152 +2967,51 @@ function App() {
                             </section>
 
                             <section className="panel wide">
-                              <span className="section-kicker">SOLICITUDES</span>
-                              <h3>{pendingCount} por validar</h3>
-                              {!tournament.registration_open && (
-                                <div className="notice">
-                                  Las inscripciones están cerradas, así que ya no se pueden confirmar
-                                  solicitudes nuevas.
-                                </div>
-                              )}
-                              <input
-                                type="text"
-                                value={preSearch}
-                                onChange={(e) => setPreSearch(e.target.value)}
-                                placeholder="Buscar por código SM-, nombre, Gamer Tag o correo"
-                                maxLength={60}
-                                autoComplete="off"
-                                aria-label="Buscar solicitud"
-                              />
-                              {preFiltered.length === 0 && (
-                                <p className="empty">
-                                  {preregs.length === 0
-                                    ? "Todavía no hay solicitudes en este torneo."
-                                    : "Sin resultados."}
+                              <details className="finished-list">
+                                <summary>Sin cuenta o sin internet: registrar a mano</summary>
+                                <p>
+                                  Úsalo solo con quien no pueda entrar a la página. Quien tenga cuenta
+                                  se cobra con su QR.
                                 </p>
-                              )}
-                              {preFiltered.map((p) => {
-                                const input = payInputs[p.id] ?? {
-                                  method: "cash",
-                                  amount: String(tournament.entry_fee ?? 0),
-                                };
-                                const busy = preBusyId === p.id;
-                                return (
-                                  <div className={`prereg-row ${p.status}`} key={p.id}>
-                                    <div className="prereg-info">
-                                      <b className="prereg-code">{p.code}</b>
-                                      <strong>{p.gamer_tag}</strong>
-                                      <small>
-                                        {p.full_name} · {p.email}
-                                      </small>                                      {(p.site_banned || p.tournament_banned) && (
-                                        <span className="ban-tag">
-                                          BANEADO {p.site_banned ? "DE LA PÁGINA" : "DEL TORNEO"}
-                                        </span>
-                                      )}
-                                      {!p.site_banned &&
-                                        !p.tournament_banned &&
-                                        (p.status === "pending" || p.status === "rejected") && (
-                                          <span className="prereg-extra">
-                                            {p.status === "rejected" && (
-                                              <button
-                                                className="mini-btn"
-                                                disabled={preBusyId === p.id}
-                                                onClick={() => void restorePrereg(p)}
-                                              >
-                                                RESTAURAR
-                                              </button>
-                                            )}
-                                            <button
-                                              className="mini-btn danger"
-                                              disabled={preBusyId === p.id}
-                                              onClick={() => void banFromPrereg(p)}
-                                            >
-                                              BANEAR
-                                            </button>
-                                          </span>
-                                        )}
-                                    </div>
-                                    {p.status === "pending" ? (
-                                      <div className="prereg-actions">
-                                        <select
-                                          value={input.method}
-                                          disabled={busy}
-                                          aria-label="Método de pago"
-                                          onChange={(e) =>
-                                            setPayInputs((prev) => ({
-                                              ...prev,
-                                              [p.id]: { ...input, method: e.target.value },
-                                            }))
-                                          }
-                                        >
-                                          <option value="cash">Efectivo</option>
-                                          <option value="transfer">Transferencia</option>
-                                          <option value="free">Sin costo</option>
-                                        </select>
-                                        <input
-                                          type="text"
-                                          inputMode="decimal"
-                                          value={input.method === "free" ? "0" : input.amount}
-                                          disabled={busy || input.method === "free"}
-                                          aria-label="Monto cobrado"
-                                          maxLength={8}
-                                          onChange={(e) =>
-                                            setPayInputs((prev) => ({
-                                              ...prev,
-                                              [p.id]: { ...input, amount: e.target.value },
-                                            }))
-                                          }
-                                        />
-                                        <button
-                                          className="primary-btn"
-                                          disabled={busy}
-                                          onClick={() => void confirmPrereg(p)}
-                                        >
-                                          {busy ? "..." : "CONFIRMAR Y DAR DE ALTA"}
-                                        </button>
-                                        <button
-                                          className="secondary-btn"
-                                          disabled={busy}
-                                          onClick={() => void rejectPrereg(p)}
-                                        >
-                                          RECHAZAR
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <span className="badge-status">
-                                        {p.status === "confirmed"
-                                          ? `✓ ALTA · ${
-                                              p.payment_method === "cash"
-                                                ? "EFECTIVO"
-                                                : p.payment_method === "transfer"
-                                                  ? "TRANSFERENCIA"
-                                                  : "SIN COSTO"
-                                            } ${money(p.amount_paid ?? 0)}`
-                                          : p.status === "rejected"
-                                            ? "RECHAZADA"
-                                            : "CANCELÓ"}
-                                      </span>
-                                    )}
-                                  </div>
-                                );
-                              })}
+
+                                <label className="field-label" htmlFor="player-name">
+                                  Nombre
+                                </label>
+                                <input
+                                  id="player-name"
+                                  type="text"
+                                  value={newPlayerName}
+                                  onChange={(e) => setNewPlayerName(e.target.value)}
+                                  placeholder="Nombre del participante"
+                                  maxLength={80}
+                                  disabled={!tournament.registration_open || registerBusy}
+                                />
+
+                                <label className="field-label" htmlFor="player-tag">
+                                  Apodo (Gamer Tag)
+                                </label>
+                                <input
+                                  id="player-tag"
+                                  type="text"
+                                  value={newPlayerTag}
+                                  onChange={(e) => setNewPlayerTag(e.target.value)}
+                                  placeholder="Ej. Jared"
+                                  maxLength={30}
+                                  disabled={!tournament.registration_open || registerBusy}
+                                  onKeyDown={(e) => e.key === "Enter" && void registerPlayer()}
+                                />
+
+                                {registerMessage && <p role="status">{registerMessage}</p>}
+
+                                <button
+                                  className="primary-btn full-btn"
+                                  onClick={() => void registerPlayer()}
+                                  disabled={!tournament.registration_open || registerBusy}
+                                >
+                                  {registerBusy ? "REGISTRANDO..." : "REGISTRAR A MANO"}
+                                </button>
+                              </details>
                             </section>
-                          </div>
-                        ))}
-                                            {/* ---------------- ESCÁNER ---------------- */}
-                      {adminSection === "Escaner" &&
-                        (!canManage || !tournament ? (
-                          pickNotice
-                        ) : (
-                          <div className="admin-grid">
-                            <StaffDesk
-                              tournament={tournament}
-                              isOwner={isOwner}
-                              onChanged={() => {
-                                void loadPreregs(tournament.id);
-                                void loadAll();
-                              }}
-                            />
                           </div>
                         ))}
                       
@@ -3118,7 +3029,7 @@ function App() {
                                 {tournament.bracket_generated_at
                                   ? "El bracket ya fue generado para este torneo."
                                   : tournament.registration_open
-                                    ? "Cierra las inscripciones (sección Inscripciones) para poder generar el bracket."
+                                    ? "Cierra las inscripciones (sección Recepción) para poder generar el bracket."
                                     : players.length < 2
                                       ? "Se necesitan al menos 2 participantes."
                                       : `Listo para generar con ${players.length} participantes.`}
