@@ -75,6 +75,15 @@ type StaffMember = {
 
 type Parsed = { tab: Route; tid: string | null };
 
+type CashReport = {
+  cash_total: number;
+  transfer_total: number;
+  cash_people: number;
+  transfer_people: number;
+  free_people: number;
+  online_people: number;
+  manual_people: number;
+};
 
 type Profile = { full_name: string; gamer_tag: string; code: string };
 
@@ -283,6 +292,10 @@ function App() {
   const [feeBusy, setFeeBusy] = useState(false);
   const [myQr, setMyQr] = useState("");
   const [deskCode, setDeskCode] = useState<string | null>(null);  
+
+  const [cash, setCash] = useState<CashReport | null>(null);
+  const [manualMethod, setManualMethod] = useState("cash");
+  const [manualAmount, setManualAmount] = useState("");
 
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [musicOn, setMusicOn] = useState(false);
@@ -739,20 +752,42 @@ function App() {
     if (tournament) setFeeInput(String(tournament.entry_fee ?? 0));
   }, [tournament?.id]);
 
-  async function loadPreregs(tid: string) {
-    const { data, error } = await supabase.rpc("list_preregistrations", { p_tournament_id: tid });
+  async function loadCash(tid: string) {
+    const { data, error } = await supabase.rpc("cash_report", { p_tournament_id: tid });
     if (error) {
-      console.error("Error cargando solicitudes:", error.message);
-      setPreMessage(`No se pudieron cargar las solicitudes: ${error.message}`);
+      console.error("Error cargando el corte de caja:", error.message);
       return;
     }
-    setPreregs(
-      ((data ?? []) as any[]).map((row) => ({
-        ...row,
-        amount_paid: row.amount_paid === null ? null : Number(row.amount_paid),
-      })) as PreReg[],
+    const row = ((data ?? []) as any[])[0];
+    setCash(
+      row
+        ? {
+            cash_total: Number(row.cash_total),
+            transfer_total: Number(row.transfer_total),
+            cash_people: Number(row.cash_people),
+            transfer_people: Number(row.transfer_people),
+            free_people: Number(row.free_people),
+            online_people: Number(row.online_people),
+            manual_people: Number(row.manual_people),
+          }
+        : null,
     );
   }
+
+async function loadPreregs(tid: string) {
+  void loadCash(tid);
+
+  const { data, error } = await supabase.rpc("list_preregistrations", {
+    p_tournament_id: tid,
+  });
+
+  if (error) {
+    console.error("Error cargando reservas:", error.message);
+    return;
+  }
+
+  setPreregs((data ?? []) as PreReg[]);
+}
 
   useEffect(() => {
     if (tab !== "Administración" || adminSection !== "Recepción" || !canManage || !tournament) {
@@ -1249,10 +1284,21 @@ function App() {
 
     setRegisterBusy(true);
 
-    const { error } = await supabase.rpc("register_player", {
+        const rawAmount = manualAmount !== "" ? manualAmount : String(tournament.entry_fee ?? 0);
+    const amount = manualMethod === "free" ? 0 : Number(rawAmount.replace(",", "."));
+
+    if (!Number.isFinite(amount) || amount < 0 || amount > 99999) {
+      setRegisterBusy(false);
+      setRegisterMessage("Escribe un monto válido.");
+      return;
+    }
+
+    const { error } = await supabase.rpc("register_manual", {
       p_tournament_id: tournament.id,
       p_name: name,
       p_gamer_tag: gamerTag,
+      p_method: manualMethod,
+      p_amount: amount,
     });
 
     setRegisterBusy(false);
@@ -1266,6 +1312,8 @@ function App() {
     setNewPlayerName("");
     setNewPlayerTag("");
     setRegisterMessage("¡Participante registrado correctamente!");
+    setManualAmount("");
+    void loadPreregs(tournament.id);
     await loadAll();
   }
 
@@ -1801,14 +1849,11 @@ function App() {
       p.gamer_tag.toLowerCase().includes(preTerm) ||
       p.email.toLowerCase().includes(preTerm),
   );
-  const sumBy = (method: string) =>
-    preregs
-      .filter((p) => p.status === "confirmed" && p.payment_method === method)
-      .reduce((total, p) => total + (p.amount_paid ?? 0), 0);
-  const cashTotal = sumBy("cash");
-  const transferTotal = sumBy("transfer");
+ 
+  const cashTotal = cash?.cash_total ?? 0;
+  const transferTotal = cash?.transfer_total ?? 0;
   const pendingCount = preregs.filter((p) => p.status === "pending").length;
-  const confirmedCount = preregs.filter((p) => p.status === "confirmed").length;
+  const confirmedCount = players.length;
 
   const eventGroup = (t: Tournament) => {
     if (history[t.id]) return 3;
@@ -2956,6 +3001,18 @@ function App() {
                                 <span>TRANSFERENCIA</span>
                                 <b>{money(transferTotal)}</b>
                               </div>
+                                                            <div className="event-line">
+                                <span>SIN COSTO</span>
+                                <b>{cash?.free_people ?? 0} personas</b>
+                              </div>
+                              <div className="event-line">
+                                <span>POR RESERVA</span>
+                                <b>{cash?.online_people ?? 0}</b>
+                              </div>
+                              <div className="event-line">
+                                <span>A MANO</span>
+                                <b>{cash?.manual_people ?? 0}</b>
+                              </div>
                               <div className="event-line">
                                 <span>DADOS DE ALTA</span>
                                 <b>{confirmedCount}</b>
@@ -2968,7 +3025,7 @@ function App() {
 
                             <section className="panel wide">
                               <details className="finished-list">
-                                <summary>Sin cuenta o sin internet: registrar a mano</summary>
+                                <summary>Sin cuenta o sin internet: COBRAR Y REGISTRAR</summary>
                                 <p>
                                   Úsalo solo con quien no pueda entrar a la página. Quien tenga cuenta
                                   se cobra con su QR.
@@ -3001,15 +3058,53 @@ function App() {
                                   onKeyDown={(e) => e.key === "Enter" && void registerPlayer()}
                                 />
 
-                                {registerMessage && <p role="status">{registerMessage}</p>}
-
-                                <button
-                                  className="primary-btn full-btn"
-                                  onClick={() => void registerPlayer()}
+                                                              <label className="field-label" htmlFor="manual-method">
+                                  Cobro
+                                </label>
+                                <select
+                                  id="manual-method"
+                                  value={manualMethod}
                                   disabled={!tournament.registration_open || registerBusy}
+                                  onChange={(e) => setManualMethod(e.target.value)}
                                 >
-                                  {registerBusy ? "REGISTRANDO..." : "REGISTRAR A MANO"}
-                                </button>
+                                  <option value="cash">Efectivo</option>
+                                  <option value="transfer">Transferencia</option>
+                                  <option value="free">Sin costo</option>
+                                </select>
+
+                                <label className="field-label" htmlFor="manual-amount">
+                                  Monto cobrado
+                                </label>
+                                <input
+                                  id="manual-amount"
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={
+                                    manualMethod === "free"
+                                      ? "0"
+                                      : manualAmount !== ""
+                                        ? manualAmount
+                                        : String(tournament.entry_fee ?? 0)
+                                  }
+                                  disabled={
+                                    !tournament.registration_open ||
+                                    registerBusy ||
+                                    manualMethod === "free"
+                                  }
+                                  maxLength={8}
+                                  onChange={(e) => setManualAmount(e.target.value)}
+                                />
+
+                              {registerMessage && <p role="status">{registerMessage}</p>}
+
+                              <button
+                                className="primary-btn full-btn"
+                                onClick={() => void registerPlayer()}
+                                disabled={!tournament.registration_open || registerBusy}
+                              >
+                                {registerBusy ? "REGISTRANDO..." : "COBRAR Y REGISTRAR"}
+                              </button>                                
+                                
                               </details>
                             </section>
                           </div>
@@ -3051,7 +3146,6 @@ function App() {
 
                             {tournament.bracket_generated_at && (
                               <section className="panel wide">
-                                <span className="section-kicker">RESULTADOS</span>
                                 <h3>Registrar resultados</h3>
                                 <p>
                                   {playableMatches.length > 0
